@@ -11,6 +11,13 @@ SPEC.loader.exec_module(BUILD)
 
 
 class StaticMetadataTests(unittest.TestCase):
+
+    def test_linux_depends_qt_disables_gssapi(self):
+        recipe = (Path(__file__).parents[2] / 'depends/packages/qt.mk').read_text()
+        linux_options = recipe.split('$(package)_config_opts_linux =', 1)[1].split(
+            'define $(package)_config_cmds', 1)[0]
+        self.assertIn('-DFEATURE_gssapi=OFF', linux_options)
+
     def test_windows_response_files_export_headers_plugins_and_libraries(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp)
