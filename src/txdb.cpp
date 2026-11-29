@@ -18,6 +18,7 @@
 #include "init.h"
 
 #include <stdint.h>
+#include <algorithm>
 
 #include <boost/thread.hpp>
 
