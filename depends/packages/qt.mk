@@ -24,6 +24,7 @@ $(package)_config_opts_mingw32 = \
 $(package)_config_opts_linux = $(linux_qt_cmake_cross) \
     -DFEATURE_xcb=ON \
     -DFEATURE_glib=OFF \
+    -DFEATURE_gssapi=OFF \
     -DFEATURE_vulkan=OFF \
     -DFEATURE_xcb_sm=OFF \
     -DINPUT_openssl=linked \
