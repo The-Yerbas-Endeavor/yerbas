@@ -2301,8 +2301,8 @@ UniValue getblockindexkeyspaces(const JSONRPCRequest& request)
         throw std::runtime_error(
             "getblockindexkeyspaces\n"
             "Read-only, low-memory diagnostic of serialized LevelDB records.\n"
-            "Requires -enableblockindexkeyspaces=1 at startup.\\n"
-            "Values represent logical serialized key/value sizes, NOT physical disk usage.\\n");
+            "Requires -enableblockindexkeyspaces=1 at startup.\n"
+            "Values represent logical serialized key/value sizes, NOT physical disk usage.\n");
     if (!gArgs.GetBoolArg("-enableblockindexkeyspaces", false))
         throw JSONRPCError(RPC_MISC_ERROR, "Block index keyspace diagnostic is disabled; enable only in an isolated test instance");
     if (!pblocktree)
