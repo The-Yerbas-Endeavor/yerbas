@@ -18,6 +18,7 @@
 #include "init.h"
 
 #include <stdint.h>
+#include <algorithm>
 
 #include <boost/thread.hpp>
 
@@ -241,6 +242,45 @@ bool CBlockTreeDB::WriteBatchSync(const std::vector<std::pair<int, const CBlockF
         batch.Write(std::make_pair(DB_BLOCK_INDEX, (*it)->GetBlockHash()), CDiskBlockIndex(*it));
     }
     return WriteBatch(batch, true);
+}
+
+
+bool CBlockTreeDB::GetKeyspaceUsage(std::map<std::string, KeyspaceUsage>& usage) const
+{
+    usage.clear();
+    std::unique_ptr<CDBIterator> cursor(const_cast<CBlockTreeDB*>(this)->NewIterator());
+    cursor->SeekToFirst();
+    uint64_t scanned = 0;
+    while (cursor->Valid()) {
+        // Read the serialized key only. Never load or deserialize DB values.
+        const CDataStream key = cursor->GetKey();
+        std::string category = "other";
+        if (!key.empty()) {
+            if (key.size() == 33 && key[0] == DB_TXINDEX) category = "legacy_txindex";
+            else if (key.size() == 33 && key[0] == DB_BLOCK_INDEX) category = "block_index";
+            else {
+                // String keys serialize as compact length followed by their bytes.
+                const auto hasStringPrefix = [&](const std::string& prefix) {
+                    return prefix.size() < 253 && key.size() >= prefix.size() + 1 &&
+                           static_cast<unsigned char>(key[0]) == prefix.size() &&
+                           std::equal(prefix.begin(), prefix.end(), key.begin() + 1);
+                };
+                if (hasStringPrefix("prunedempty")) category = "pruned_empty";
+                else if (hasStringPrefix("prunedmetadata")) category = "pruned_metadata";
+                else if (hasStringPrefix("govcollateral")) category = "governance_collateral";
+                else if (key[0] == DB_ADDRESSINDEX) category = "address_index";
+                else if (key[0] == DB_ADDRESSUNSPENTINDEX) category = "address_unspent_index";
+                else if (key[0] == DB_TIMESTAMPINDEX) category = "timestamp_index";
+                else if (key[0] == DB_SPENTINDEX) category = "spent_index";
+            }
+        }
+        auto& entry = usage[category];
+        ++entry.records;
+        entry.serializedBytes += static_cast<uint64_t>(key.size()) + cursor->GetValueSize();
+        cursor->Next();
+        if ((++scanned & 8191) == 0 && ShutdownRequested()) return false;
+    }
+    return cursor->StatusOK();
 }
 
 bool CBlockTreeDB::HasTxIndex(const uint256& txid) {

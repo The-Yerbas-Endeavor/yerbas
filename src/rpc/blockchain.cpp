@@ -2294,9 +2294,43 @@ UniValue getspecialtxes(const JSONRPCRequest& request)
     return result;
 }
 
+
+UniValue getblockindexkeyspaces(const JSONRPCRequest& request)
+{
+    if (request.fHelp || !request.params.empty())
+        throw std::runtime_error(
+            "getblockindexkeyspaces\n"
+            "Read-only, low-memory diagnostic of serialized LevelDB records.\n"
+            "Requires -enableblockindexkeyspaces=1 at startup.\n"
+            "Values represent logical serialized key/value sizes, NOT physical disk usage.\n");
+    if (!gArgs.GetBoolArg("-enableblockindexkeyspaces", false))
+        throw JSONRPCError(RPC_MISC_ERROR, "Block index keyspace diagnostic is disabled; enable only in an isolated test instance");
+    if (!pblocktree)
+        throw JSONRPCError(RPC_MISC_ERROR, "Block index database not loaded");
+    std::map<std::string, CBlockTreeDB::KeyspaceUsage> usage;
+    if (!pblocktree->GetKeyspaceUsage(usage))
+        throw JSONRPCError(RPC_MISC_ERROR, "Block index keyspace scan interrupted or LevelDB iterator error");
+    UniValue result(UniValue::VOBJ);
+    uint64_t totalRecords = 0, totalBytes = 0;
+    UniValue categories(UniValue::VOBJ);
+    for (const auto& entry : usage) {
+        UniValue stats(UniValue::VOBJ);
+        stats.push_back(Pair("records", static_cast<int64_t>(entry.second.records)));
+        stats.push_back(Pair("serialized_bytes", static_cast<int64_t>(entry.second.serializedBytes)));
+        categories.push_back(Pair(entry.first, stats));
+        totalRecords += entry.second.records;
+        totalBytes += entry.second.serializedBytes;
+    }
+    result.push_back(Pair("categories", categories));
+    result.push_back(Pair("total_records", static_cast<int64_t>(totalRecords)));
+    result.push_back(Pair("total_serialized_bytes", static_cast<int64_t>(totalBytes)));
+    return result;
+}
+
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         okSafe argNames
   //  --------------------- ------------------------  -----------------------  ------ ----------
+    { "blockchain",         "getblockindexkeyspaces",  &getblockindexkeyspaces, true,  {} },
     { "blockchain",         "getblockchaininfo",      &getblockchaininfo,      true,  {} },
     { "blockchain",         "getchaintxstats",        &getchaintxstats,        true,  {"nblocks", "blockhash"} },
     { "blockchain",         "getblockstats",          &getblockstats,          true,  {"hash_or_height", "stats"} },

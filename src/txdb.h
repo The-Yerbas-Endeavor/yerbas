@@ -135,6 +135,12 @@ public:
     bool ReadPrunedEvidenceCompactionCheckpoint(int& height, uint256& hash);
     bool ReadGovernanceCollateral(const uint256& txid, CTransactionRef& tx, uint256& blockHash);
     bool WriteGovernanceCollateral(const CBlock& block);
+    // Read-only accounting of serialized LevelDB key/value bytes, not disk usage.
+    struct KeyspaceUsage {
+        uint64_t records = 0;
+        uint64_t serializedBytes = 0;
+    };
+    bool GetKeyspaceUsage(std::map<std::string, KeyspaceUsage>& usage) const;
     bool HasTxIndex(const uint256 &txid);
     bool ReadTxIndex(const uint256 &txid, CDiskTxPos &pos);
     bool WriteTxIndex(const std::vector<std::pair<uint256, CDiskTxPos> > &list);
