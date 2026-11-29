@@ -48,7 +48,7 @@ class PruneMigrationTest(BitcoinTestFramework):
 
         self.log.info("Opt-in evidence compaction preserves chain tip and is restart-safe")
         self.stop_node(0)
-        compact_args = prune_args + ["-compactprunedevidence=1"]
+        compact_args = prune_args + ["-compactprunedevidence=1", "-enableblockindexkeyspaces=1"]
         with node.assert_debug_log(["Prune evidence compaction finished and database compacted"]):
             self.start_node(0, extra_args=compact_args)
         assert_equal(node.getbestblockhash(), tip)
@@ -58,6 +58,16 @@ class PruneMigrationTest(BitcoinTestFramework):
             self.start_node(0, extra_args=compact_args)
         assert_equal(node.getbestblockhash(), tip)
         assert_equal(node.getblockchaininfo()["pruned"], True)
+        self.log.info("Read-only keyspace accounting detects retained legacy txindex")
+        stats = node.getblockindexkeyspaces()
+        assert stats["categories"]["legacy_txindex"]["records"] > 0
+        assert stats["categories"]["block_index"]["records"] >= height
+        assert stats["categories"]["pruned_empty"]["records"] > 0
+        assert_equal(stats["total_records"],
+                     sum(v["records"] for v in stats["categories"].values()))
+        assert_equal(stats["total_serialized_bytes"],
+                     sum(v["serialized_bytes"] for v in stats["categories"].values()))
+
         evidence = node.quorum("verifyprunedevidence")
         assert_equal(evidence["verified"], True)
         assert_equal(evidence["blocks_checked"], height)
