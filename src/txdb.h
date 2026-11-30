@@ -141,6 +141,9 @@ public:
         uint64_t serializedBytes = 0;
     };
     bool GetKeyspaceUsage(std::map<std::string, KeyspaceUsage>& usage) const;
+    // Delete only disabled legacy transaction-index records in durable batches.
+    // Removed keys themselves form a resumable progress marker after interruption.
+    bool CleanupLegacyTxIndex(uint64_t& removedRecords, uint64_t& removedBytes);
     bool HasTxIndex(const uint256 &txid);
     bool ReadTxIndex(const uint256 &txid, CDiskTxPos &pos);
     bool WriteTxIndex(const std::vector<std::pair<uint256, CDiskTxPos> > &list);
