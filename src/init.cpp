@@ -2225,6 +2225,37 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                 fTxIndex = false;
                 LogPrintf("Prune migration: disabled txindex without rebuilding chainstate\n");
             }
+            // Automatically retire the old transaction index only after the
+            // historical evidence migration and txindex disable have committed.
+            // The cleanup is idempotent: erased keys are the durable checkpoint.
+            // Keep this maintenance step inside startup, before normal service.
+            if (gArgs.GetBoolArg("-autocleanupprunedtxindex", true)) {
+                bool evidenceReady = false;
+                if (!pblocktree->ReadFlag("pruned-evidence-v1", evidenceReady) ||
+                    !evidenceReady || fTxIndex) {
+                    return InitError(_("Prune txindex cleanup requires verified historical evidence and txindex=0."));
+                }
+                uint64_t removed = 0, bytes = 0;
+                uiInterface.InitMessage(_("Cleaning obsolete pruning database records..."));
+                if (!pblocktree->CleanupLegacyTxIndex(removed, bytes)) {
+                    return InitError(_("Prune txindex cleanup interrupted or failed; restart to resume."));
+                }
+                if (removed) {
+                    LogPrintf("Prune txindex cleanup: removed %llu obsolete records (%llu serialized bytes)\\n",
+                              static_cast<unsigned long long>(removed),
+                              static_cast<unsigned long long>(bytes));
+                    // Full compaction may temporarily need additional storage.
+                    // If space is tight, leave physical reclamation to normal
+                    // LevelDB compactions instead of risking disk exhaustion.
+                    if (fs::space(GetDataDir()).available >= uint64_t(2) * 1024 * 1024 * 1024) {
+                        LogPrintf("Prune txindex cleanup: compacting LevelDB after deletion\\n");
+                        pblocktree->CompactFull();
+                        LogPrintf("Prune txindex cleanup: LevelDB compaction completed\\n");
+                    } else {
+                        LogPrintf("Prune txindex cleanup: low disk space; deferring physical compaction\\n");
+                    }
+                }
+            }
             if (gArgs.GetBoolArg("-compactprunedevidence", false)) {
                 std::string compactError;
                 uiInterface.InitMessage(_("Compacting retained pruning evidence..."));
