@@ -2241,18 +2241,18 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                     return InitError(_("Prune txindex cleanup interrupted or failed; restart to resume."));
                 }
                 if (removed) {
-                    LogPrintf("Prune txindex cleanup: removed %llu obsolete records (%llu serialized bytes)\\n",
+                    LogPrintf("Prune txindex cleanup: removed %llu obsolete records (%llu serialized bytes)\n",
                               static_cast<unsigned long long>(removed),
                               static_cast<unsigned long long>(bytes));
                     // Full compaction may temporarily need additional storage.
                     // If space is tight, leave physical reclamation to normal
                     // LevelDB compactions instead of risking disk exhaustion.
                     if (fs::space(GetDataDir()).available >= uint64_t(2) * 1024 * 1024 * 1024) {
-                        LogPrintf("Prune txindex cleanup: compacting LevelDB after deletion\\n");
+                        LogPrintf("Prune txindex cleanup: compacting LevelDB after deletion\n");
                         pblocktree->CompactFull();
-                        LogPrintf("Prune txindex cleanup: LevelDB compaction completed\\n");
+                        LogPrintf("Prune txindex cleanup: LevelDB compaction completed\n");
                     } else {
-                        LogPrintf("Prune txindex cleanup: low disk space; deferring physical compaction\\n");
+                        LogPrintf("Prune txindex cleanup: low disk space; deferring physical compaction\n");
                     }
                 }
             }
