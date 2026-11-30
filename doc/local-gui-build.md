@@ -69,6 +69,20 @@ python3 ci/run-unit-tests.py src/test/test_yerbas --output test-results-gui-deps
 QT_QPA_PLATFORM=minimal src/qt/test/test_yerbas-qt
 ```
 
+## Troubleshooting unexpected Kerberos linkage
+
+On Ubuntu 26.04 and other Linux hosts with Kerberos development packages
+(such as `libkrb5-dev`), QtNetwork can autodetect GSSAPI and link against
+`libgssapi_krb5.so.2`. The static Qt ELF link probe rejects this unexpected
+runtime dependency. Linux static Qt builds explicitly disable GSSAPI with
+`-DFEATURE_gssapi=OFF`; OpenSSL/TLS remains enabled in the depends recipe.
+For an older extracted 4.0.1.6 source archive, add that option to the Linux
+configuration in `depends/packages/qt.mk` and rerun `make -C depends` with
+the original host and build options. Rebuild the affected Qt dependencies
+if cached outputs still contain the old configuration. Do not uninstall
+system Kerberos packages or relax the ELF dependency checker. Verify the
+resulting wallet with `readelf -dW src/qt/yerbas-qt` and the ELF checker below.
+
 ## Cross-compiling on Linux
 
 Bake's `i686-pc-linux-gnu` and `aarch64-linux-gnu` targets use the same

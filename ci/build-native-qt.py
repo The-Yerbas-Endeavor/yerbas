@@ -310,6 +310,8 @@ def main():
                         '-DFEATURE_network=ON', '-DFEATURE_testlib=ON']
             if sys.platform.startswith('linux'):
                 options += ['-DFEATURE_xcb=ON']
+                if args.static_linux:
+                    options += ['-DFEATURE_gssapi=OFF']
         elif package == 'native_qttools':
             options += [f'-DFEATURE_{name}=OFF' for name in
                         ('assistant', 'designer', 'qdoc', 'clang', 'distancefieldgenerator',
