@@ -2231,7 +2231,9 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
             // historical evidence migration and txindex disable have committed.
             // The cleanup is idempotent: erased keys are the durable checkpoint.
             // Keep this maintenance step inside startup, before normal service.
-            if (gArgs.GetBoolArg("-autocleanupprunedtxindex", true)) {
+            // Fresh datadirs have no active tip or migration marker yet.
+            // Defer cleanup until a subsequent startup with verified evidence.
+            if (gArgs.GetBoolArg("-autocleanupprunedtxindex", true) && chainActive.Tip()) {
                 bool evidenceReady = false;
                 if (!pblocktree->ReadFlag("pruned-evidence-v1", evidenceReady) ||
                     !evidenceReady || fTxIndex) {
