@@ -1,0 +1,144 @@
+name: Publish Fatty Ferett v4.0.1.7
+on:
+  push:
+    branches: ["publish/v4.0.1.7"]
+    paths:
+      - ".github/workflows/publish-v4.0.1.7.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-v4.0.1.7
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/publish/v4.0.1.7'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: "08110fb8d0757bac4661fe240485b93f2c7a1646"
+      RUN: "46464609710"
+      TAG: "v4.0.1.7"
+    steps:
+      - name: Validate successful source build and unused release tag
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$SHA" '.head_sha == $sha and .head_branch == "4.0.1.7" and .status == "completed" and .conclusion == "success"' run.json
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | [.name,.conclusion] | @tsv' > jobs.tsv
+          test "$(wc -l < jobs.tsv)" -eq 16
+          test "$(grep -c $'\tsuccess$' jobs.tsv)" -eq 16
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" > refs.json
+          jq -e --arg ref "refs/tags/$TAG" 'all(.[]; .ref != $ref)' refs.json
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > tags.txt
+          if grep -Fxq "$TAG" tags.txt; then echo "Release already exists; refusing overwrite"; exit 1; fi
+
+      - name: Download, verify and prepare all eight platform archives
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --pattern 'yerbas-*-binaries' --dir incoming
+          mkdir -p release notices
+          declare -A names=(
+            [ubuntu22]=yerbas-ubuntu-22.04-x86-release-4.0.1.7.tar.gz
+            [ubuntu22-arm64]=yerbas-ubuntu-22.04-arm64-release-4.0.1.7.tar.gz
+            [ubuntu24]=yerbas-ubuntu-24.04-x86-release-4.0.1.7.tar.gz
+            [ubuntu24-arm64]=yerbas-ubuntu-24.04-arm64-release-4.0.1.7.tar.gz
+            [ubuntu26]=yerbas-ubuntu-26.04-x86-release-4.0.1.7.tar.gz
+            [debian13]=yerbas-debian-13-x86-release-4.0.1.7.tar.gz
+            [win64]=yerbas-win64-x86-release-4.0.1.7.zip
+            [macos15-intel]=yerbas-macOS15-x86-release-4.0.1.7.tar.gz
+          )
+          for platform in ubuntu22 ubuntu22-arm64 ubuntu24 ubuntu24-arm64 ubuntu26 debian13 win64 macos15-intel; do
+            dir="incoming/yerbas-$platform-binaries"
+            ext=tar.gz
+            if [[ "$platform" == win64 ]]; then ext=zip; fi
+            archive="yerbas-4.0.1.7-$platform-$SHA.$ext"
+            test -s "$dir/$archive"
+            (cd "$dir" && sha256sum -c SHA256SUMS)
+            # Ensure the archive itself is covered by the CI checksum manifest.
+            (cd "$dir" && sha256sum "$archive" | grep -Fxq -f SHA256SUMS)
+            tmp="$(mktemp -d)"
+            if [[ "$ext" == zip ]]; then unzip -q "$dir/$archive" -d "$tmp"; else tar -xzf "$dir/$archive" -C "$tmp"; fi
+            root="$tmp/yerbas-build"
+            test -d "$root"
+            meta="$dir/build-info.txt"
+            sums="$dir/BINARY-SHA256SUMS"
+            if [[ "$platform" == ubuntu26 ]]; then
+              meta="$root/build-info.txt"
+              sums="$root/SHA256SUMS"
+            fi
+            grep -Fxq "commit=$SHA" "$meta"
+            grep -Fxq "release-version=4.0.1.7" "$meta"
+            grep -Fxq "snapshot-version=4.0.1.7-SNAPSHOT" "$meta"
+            grep -Fxq "candidate-version=4.0.1.7-CANDIDATE" "$meta"
+            sums="$(realpath "$sums")"
+            (cd "$root" && sha256sum -c "$sums")
+            if [[ "$platform" == win64 ]]; then
+              test -s "$root/yerbasd.exe"; test -s "$root/yerbas-cli.exe"; test -s "$root/yerbas-qt.exe"
+            elif [[ "$platform" == macos15-intel ]]; then
+              test -x "$root/yerbasd"; test -x "$root/yerbas-cli"; test -d "$root/Yerbas-Qt.app"
+            else
+              test -x "$root/yerbasd"; test -x "$root/yerbas-cli"; test -x "$root/yerbas-qt"
+            fi
+            cp "$dir/$archive" "release/${names[$platform]}"
+            mkdir -p "notices/$platform"
+            cp -a "$dir/." "notices/$platform/"
+            rm "notices/$platform/$archive"
+            cp "$meta" "notices/$platform/build-info.txt"
+            cp "$sums" "notices/$platform/BINARY-SHA256SUMS"
+            rm -rf "$tmp"
+          done
+          (cd notices && zip -qr ../release/BUILD-NOTICES-4.0.1.7.zip .)
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          release = Path("release")
+          assets = []
+          for p in sorted(release.iterdir()):
+              assets.append({"name": p.name, "sha256": hashlib.file_digest(p.open("rb"), "sha256").hexdigest(), "size": p.stat().st_size})
+          data = {"version": "4.0.1.7", "commit": os.environ["SHA"], "ci_run_id": int(os.environ["RUN"]), "ci_url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['RUN']}", "assets": assets}
+          (release / "BUILD-PROVENANCE.json").write_text(json.dumps(data, indent=2) + "\n")
+          PY
+          (cd release && sha256sum * > SHA256SUMS && sha256sum -c SHA256SUMS)
+          test "$(find release -maxdepth 1 -type f | wc -l)" -eq 11
+
+      - name: Create draft, verify uploaded assets and publish latest release
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cat > release-notes.md <<'EOF'
+          ## Fatty Ferett - v4.0.1.7
+
+          - Automatically removes obsolete legacy transaction-index records on eligible pruned nodes after verified historical evidence migration and txindex deactivation.
+          - Fresh pruned nodes defer cleanup until an eligible startup; cleanup is restart-resumable, with disk-space-aware database compaction.
+          - Linux static Qt builds explicitly disable host GSSAPI autodetection, avoiding unexpected Kerberos dependencies. Existing ELF validation is preserved.
+          - All eight platform builds and tests passed, including pruning migration, actual 256 MiB pruning, Smartnode DKG, quorum signing, ChainLocks and LOW_LLMQ regression coverage.
+
+          For eligible Smartnodes, use `prune=256` and `txindex=0`. Preserve wallet backups and roll out gradually; automatic cleanup is enabled by default. Archival nodes remain unaffected.
+
+          Ubuntu 26 GUI requires the distribution Qt 6 runtime (see the archive README). Verify downloads with SHA256SUMS and retain BUILD-NOTICES when redistributing.
+
+          Verified source: 08110fb8d0757bac4661fe240485b93f2c7a1646
+          CI: https://github.com/The-Yerbas-Endeavor/yerbas/actions/runs/46464609710
+          EOF
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Fatty Ferett - v4.0.1.7" --draft --notes-file release-notes.md
+          gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,targetCommitish > draft.json
+          jq -e --arg sha "$SHA" '.isDraft and .targetCommitish == $sha and (.assets | length == 11)' draft.json
+          jq -r '.assets[].name' draft.json | sort > remote-assets.txt
+          (cd release && printf '%s\n' *) | sort > local-assets.txt
+          diff -u local-assets.txt remote-assets.txt
+          # Verify the uploaded bytes by downloading the draft release assets.
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded
+          (cd downloaded && sha256sum -c SHA256SUMS)
+          cmp release/SHA256SUMS downloaded/SHA256SUMS
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')" = "$SHA"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,tagName,assets
