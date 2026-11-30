@@ -283,6 +283,51 @@ bool CBlockTreeDB::GetKeyspaceUsage(std::map<std::string, KeyspaceUsage>& usage)
     return cursor->StatusOK();
 }
 
+// The legacy transaction index is never used when txindex=0. Pruned archive
+// migrations must not retain millions of its now-unreachable records forever.
+// A bounded, synchronous batch is atomic; after a crash, the next invocation
+// seeks the first remaining 't' key and continues, requiring no fragile cursor.
+bool CBlockTreeDB::CleanupLegacyTxIndex(uint64_t& removedRecords, uint64_t& removedBytes)
+{
+    removedRecords = 0;
+    removedBytes = 0;
+    static const size_t BATCH_KEYS = 4096;
+
+    while (true) {
+        if (ShutdownRequested()) return false;
+        CDBBatch batch(*this);
+        size_t count = 0;
+        uint64_t bytes = 0;
+        {
+            // Release the iterator before writing to this LevelDB instance.
+            std::unique_ptr<CDBIterator> cursor(NewIterator());
+            cursor->Seek(std::make_pair(DB_TXINDEX, uint256()));
+            while (cursor->Valid() && count < BATCH_KEYS) {
+                CDataStream key = cursor->GetKey();
+                if (key.empty() || key[0] != DB_TXINDEX) break;
+                // A legacy txindex key is exactly one prefix byte and a hash.
+                // Fail closed on unexpected keys rather than erasing other data.
+                if (key.size() != 33) return false;
+                std::pair<char, uint256> decoded;
+                if (!cursor->GetKey(decoded) || decoded.first != DB_TXINDEX) return false;
+                batch.Erase(decoded);
+                bytes += static_cast<uint64_t>(key.size()) + cursor->GetValueSize();
+                ++count;
+                cursor->Next();
+            }
+            if (!cursor->StatusOK()) return false;
+        }
+        if (count == 0) return true;
+        if (!WriteBatch(batch, true)) return false;
+        removedRecords += count;
+        removedBytes += bytes;
+        if (removedRecords % (BATCH_KEYS * 64) == 0) {
+            LogPrintf("Prune txindex cleanup: deleted %llu obsolete records\n",
+                      static_cast<unsigned long long>(removedRecords));
+        }
+    }
+}
+
 bool CBlockTreeDB::HasTxIndex(const uint256& txid) {
     return Exists(std::make_pair(DB_TXINDEX, txid));
 }

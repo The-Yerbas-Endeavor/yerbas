@@ -9,7 +9,7 @@ class PruneMigrationTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.setup_clean_chain = True
-        self.extra_args = [["-txindex=1", "-disablegovernance"]]
+        self.extra_args = [["-txindex=1", "-disablegovernance", "-enableblockindexkeyspaces=1"]]
 
     def setup_network(self):
         # This is a single-node offline archive conversion. The inherited
@@ -24,10 +24,14 @@ class PruneMigrationTest(BitcoinTestFramework):
         tip = node.getbestblockhash()
         historical = node.getblockhash(1)
         assert_equal(node.getblockchaininfo()["pruned"], False)
+        archival_stats = node.getblockindexkeyspaces()
+        archival_txindex = archival_stats["categories"]["legacy_txindex"]["records"]
+        assert archival_txindex > 0
 
         self.log.info("Restart existing archival chain with txindex disabled and pruning enabled")
         self.stop_node(0)
-        prune_args = ["-txindex=0", "-prune=256", "-disablegovernance"]
+        prune_args = ["-txindex=0", "-prune=256", "-disablegovernance",
+                      "-autocleanupprunedtxindex=0"]
         with node.assert_debug_log(["Prune evidence migration complete at height 40"]):
             self.start_node(0, extra_args=prune_args)
         node = self.nodes[0]
@@ -64,7 +68,7 @@ class PruneMigrationTest(BitcoinTestFramework):
         assert_equal(node.getblockchaininfo()["pruned"], True)
         self.log.info("Read-only keyspace accounting detects retained legacy txindex")
         stats = node.getblockindexkeyspaces()
-        assert stats["categories"]["legacy_txindex"]["records"] > 0
+        assert_equal(stats["categories"]["legacy_txindex"]["records"], archival_txindex)
         assert stats["categories"]["block_index"]["records"] >= height
         assert stats["categories"]["pruned_empty"]["records"] > 0
         assert_equal(stats["total_records"],
@@ -76,6 +80,31 @@ class PruneMigrationTest(BitcoinTestFramework):
         assert_equal(evidence["verified"], True)
         assert_equal(evidence["blocks_checked"], height)
         assert_equal(evidence["commitments_matched"], 0)
+
+        self.log.info("Default cleanup deletes only obsolete transaction-index records")
+        self.stop_node(0)
+        # Omit the opt-out flag to exercise default-on cleanup on the existing pruned chain.
+        cleanup_args = ["-txindex=0", "-prune=256", "-disablegovernance",
+                        "-enableblockindexkeyspaces=1"]
+        with node.assert_debug_log(["Prune txindex cleanup: removed"]):
+            self.start_node(0, extra_args=cleanup_args)
+        cleaned = node.getblockindexkeyspaces()
+        assert_equal(cleaned["categories"].get("legacy_txindex", {}).get("records", 0), 0)
+        assert_equal(cleaned["total_records"], stats["total_records"] - archival_txindex)
+        assert_equal({k: v for k, v in cleaned["categories"].items() if k != "legacy_txindex"},
+                     {k: v for k, v in stats["categories"].items() if k != "legacy_txindex"})
+        assert_equal(node.getbestblockhash(), tip)
+        assert_equal(node.getblockhash(1), historical)
+        assert_equal(node.getblockcount(), height)
+        assert_equal(node.getblockchaininfo()["pruned"], True)
+        after_cleanup = node.quorum("verifyprunedevidence")
+        assert_equal(after_cleanup["verified"], True)
+        assert_equal(after_cleanup["blocks_checked"], height)
+        assert_equal(after_cleanup["commitments_matched"], evidence["commitments_matched"])
+        self.stop_node(0)
+        self.start_node(0, extra_args=cleanup_args)
+        assert_equal(node.getblockindexkeyspaces()["categories"], cleaned["categories"])
+        assert_equal(node.getbestblockhash(), tip)
 
         self.log.info("Verify an interrupted rebuild leaves the original index unchanged")
         assert_raises_rpc_error(-1, "Injected quorum index rebuild interruption",
@@ -93,7 +122,8 @@ class PruneMigrationTest(BitcoinTestFramework):
         assert_equal(rebuilt["commitments_matched"], evidence["commitments_matched"])
         assert_equal(node.getbestblockhash(), tip)
         self.stop_node(0)
-        self.start_node(0, extra_args=prune_args)
+        self.start_node(0, extra_args=cleanup_args)
+        assert_equal(node.getblockindexkeyspaces()["categories"].get("legacy_txindex", {}).get("records", 0), 0)
         assert_equal(node.getbestblockhash(), tip)
         assert_equal(node.getblockchaininfo()["pruned"], True)
         after_restart = node.quorum("verifyprunedevidence")

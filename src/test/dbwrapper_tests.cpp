@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "dbwrapper.h"
+#include "txdb.h"
 #include "uint256.h"
 #include "random.h"
 #include "test/test_yerbas.h"
@@ -318,5 +319,38 @@ BOOST_AUTO_TEST_CASE(iterator_string_ordering)
 }
 
 
+
+// Migrated pruned nodes must be able to retire their now-unreadable legacy
+// txindex without touching other records, including after a second startup.
+// More than one batch exercises the bounded, resumable deletion path.
+BOOST_AUTO_TEST_CASE(pruned_legacy_txindex_cleanup)
+{
+    CBlockTreeDB db(1 << 20, true);
+    const uint256 first = InsecureRand256();
+    std::vector<std::pair<uint256, CDiskTxPos>> entries;
+    entries.reserve(4200);
+    entries.emplace_back(first, CDiskTxPos());
+    for (int i = 1; i < 4200; ++i) {
+        entries.emplace_back(InsecureRand256(), CDiskTxPos());
+    }
+    BOOST_CHECK(db.WriteTxIndex(entries));
+    BOOST_CHECK(db.WriteFlag("pruned-evidence-v1", true));
+    BOOST_CHECK(db.HasTxIndex(first));
+
+    uint64_t removed = 0, bytes = 0;
+    BOOST_CHECK(db.CleanupLegacyTxIndex(removed, bytes));
+    BOOST_CHECK_EQUAL(removed, 4200U);
+    BOOST_CHECK(bytes > 4200U * 33U);
+    BOOST_CHECK(!db.HasTxIndex(first));
+
+    bool evidenceReady = false;
+    BOOST_CHECK(db.ReadFlag("pruned-evidence-v1", evidenceReady));
+    BOOST_CHECK(evidenceReady);
+
+    removed = bytes = 999;
+    BOOST_CHECK(db.CleanupLegacyTxIndex(removed, bytes));
+    BOOST_CHECK_EQUAL(removed, 0U);
+    BOOST_CHECK_EQUAL(bytes, 0U);
+}
 
 BOOST_AUTO_TEST_SUITE_END()
