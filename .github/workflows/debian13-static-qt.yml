@@ -2,7 +2,7 @@ name: Debian 13 Static Qt Depends Validation
 
 on:
   pull_request:
-    branches: ["4.0.1.6"]
+    branches: ["4.0.1.6", "4.0.1.7"]
     paths:
       - ".github/workflows/debian13-static-qt.yml"
       - "ci/build-native-qt.py"
