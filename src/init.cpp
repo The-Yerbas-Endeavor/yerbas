@@ -540,6 +540,7 @@ std::string HelpMessage(HelpMessageMode mode)
     strUsage += HelpMessageOpt("-prune=<n>", strprintf(_("Reduce storage requirements by enabling pruning (deleting) of old blocks. This allows the pruneblockchain RPC to be called to delete specific blocks, and enables automatic pruning of old blocks if a target size in MiB is provided. This mode is incompatible with -txindex and -rescan. "
             "Warning: Reverting this setting requires re-downloading the entire blockchain. "
             "(default: 0 = disable pruning blocks, 1 = allow manual pruning via RPC, >%u = automatically prune block files to stay under the specified target size in MiB)"), MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024));
+    strUsage += HelpMessageOpt("-autocleanupprunedtxindex", _("Automatically delete obsolete legacy transaction-index records after verified pruning migration (default: 1)"));
     strUsage += HelpMessageOpt("-reindex-chainstate", _("Rebuild chain state from the currently indexed blocks"));
     strUsage += HelpMessageOpt("-reindex", _("Rebuild chain state and block index from the blk*.dat files on disk"));
 #ifndef WIN32
@@ -2247,12 +2248,22 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                     // Full compaction may temporarily need additional storage.
                     // If space is tight, leave physical reclamation to normal
                     // LevelDB compactions instead of risking disk exhaustion.
-                    if (fs::space(GetDataDir()).available >= uint64_t(2) * 1024 * 1024 * 1024) {
+                    // Budget for both the old and new SSTs while compacting,
+                    // plus 2 GiB of space for other daemon/database writes.
+                    const fs::path indexDir = GetDataDir() / "blocks" / "index";
+                    uint64_t indexBytes = 0;
+                    for (fs::directory_iterator it(indexDir); it != fs::directory_iterator(); ++it) {
+                        if (fs::is_regular_file(it->path())) indexBytes += fs::file_size(it->path());
+                    }
+                    const uint64_t reserve = uint64_t(2) * 1024 * 1024 * 1024;
+                    const uint64_t available = fs::space(indexDir).available;
+                    if (indexBytes <= (std::numeric_limits<uint64_t>::max() - reserve) / 2 &&
+                        available > reserve + 2 * indexBytes) {
                         LogPrintf("Prune txindex cleanup: compacting LevelDB after deletion\n");
                         pblocktree->CompactFull();
                         LogPrintf("Prune txindex cleanup: LevelDB compaction completed\n");
                     } else {
-                        LogPrintf("Prune txindex cleanup: low disk space; deferring physical compaction\n");
+                        LogPrintf("Prune txindex cleanup: insufficient temporary space; deferring physical compaction\n");
                     }
                 }
             }
